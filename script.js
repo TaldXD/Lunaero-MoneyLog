@@ -1,0 +1,643 @@
+// ===============================
+// 1. 기본 설정
+// ===============================
+const THEME_KEY = 'ledger-theme'; // 선택한 화면 스타일(Aero/Luna)을 저장할 이름표
+const STORAGE_KEY = 'ledger-items'; // 브라우저에 저장할 때 쓰는 이름표
+const CUSTOM_VALUE = '__custom__';  // '직접 입력' 선택지를 구분하는 값
+const PAGE_SIZE = 10;               // 내역을 한 번에 보여줄 개수
+
+// 카테고리 목록 (여기만 고치면 기본 카테고리를 바꿀 수 있어요)
+const CATEGORIES = {
+  expense: ['식비', '카페/간식', '교통', '쇼핑', '문화/여가', '통신/구독', '기타'],
+  income: ['월급', '용돈', '아르바이트', '장학금', '기타']
+};
+
+// ===============================
+// 2. 화면의 요소 가져오기
+// ===============================
+const monthPicker = document.getElementById('month-picker');
+const totalIncomeEl = document.getElementById('total-income');
+const totalExpenseEl = document.getElementById('total-expense');
+const totalBalanceEl = document.getElementById('total-balance');
+
+const form = document.getElementById('entry-form');
+const typeRadios = document.querySelectorAll('input[name="type"]');
+const dateInput = document.getElementById('date-input');
+const categorySelect = document.getElementById('category-select');
+const customCategoryInput = document.getElementById('custom-category-input');
+const amountInput = document.getElementById('amount-input');
+const memoInput = document.getElementById('memo-input');
+
+const breakdownList = document.getElementById('breakdown-list');
+const breakdownEmpty = document.getElementById('breakdown-empty');
+const entryList = document.getElementById('entry-list');
+const entryEmpty = document.getElementById('entry-empty');
+const moreBtn = document.getElementById('more-btn');
+const themeButtons = document.querySelectorAll('.theme-btn');
+
+// 내역 수정에 쓰는 요소
+const formTitle = document.getElementById('form-title');
+const submitBtn = document.getElementById('submit-btn');
+const cancelEditBtn = document.getElementById('cancel-edit-btn');
+
+// 내역 펼치기 / 접기에 쓰는 요소
+const entryBody = document.getElementById('entry-body');
+const entryToggleBtn = document.getElementById('entry-toggle-btn');
+const collapseBtn = document.getElementById('collapse-btn');
+
+// 월별 남은 돈 / 초과 지출 막대그래프
+const monthlyChart = document.getElementById('monthly-chart');
+const monthlyEmpty = document.getElementById('monthly-empty');
+
+// 수입 대비 지출 원그래프
+const ratioChart = document.getElementById('ratio-chart');
+const ratioPercent = document.getElementById('ratio-percent');
+const ratioCaption = document.getElementById('ratio-caption');
+const ratioExpense = document.getElementById('ratio-expense');
+const ratioLeftDot = document.getElementById('ratio-left-dot');
+const ratioLeftLabel = document.getElementById('ratio-left-label');
+const ratioLeft = document.getElementById('ratio-left');
+const ratioMessage = document.getElementById('ratio-message');
+
+// ===============================
+// 3. 데이터 저장/불러오기
+// ===============================
+// localStorage: 브라우저 안에 데이터를 저장하는 공간.
+// 새로고침해도, 창을 닫았다 열어도 남아 있어요.
+function loadItems() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return saved ? JSON.parse(saved) : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function saveItems() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+
+let items = loadItems();
+let editingId = null; // 지금 수정 중인 내역의 번호 (null이면 수정 중이 아니에요)
+let visibleCount = PAGE_SIZE; // 지금 화면에 보여줄 내역 개수
+let lastMonth = '';           // 직전에 보여준 달 (달이 바뀌었는지 확인용)
+
+// ===============================
+// 4. 도우미 함수들
+// ===============================
+function pad(n) {
+  return String(n).padStart(2, '0');
+}
+
+function getTodayString() {
+  const d = new Date();
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+
+function formatWon(number) {
+  return number.toLocaleString('ko-KR') + '원';
+}
+
+function getSelectedType() {
+  return document.querySelector('input[name="type"]:checked').value;
+}
+
+// 수입/지출에 맞게 카테고리 선택지 채우기
+// = 기본 카테고리 + 내가 직접 입력해서 쓴 카테고리 + '직접 입력'
+function fillCategoryOptions() {
+  const type = getSelectedType();
+  const defaults = CATEGORIES[type];
+
+  // 직접 입력해서 이미 사용한 카테고리 모으기 (중복 없이)
+  const used = [];
+  items.forEach(function (item) {
+    if (item.type === type && !defaults.includes(item.category) && !used.includes(item.category)) {
+      used.push(item.category);
+    }
+  });
+
+  categorySelect.innerHTML = '';
+  defaults.concat(used).forEach(function (name) {
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    categorySelect.appendChild(option);
+  });
+
+  const customOption = document.createElement('option');
+  customOption.value = CUSTOM_VALUE;
+  customOption.textContent = '✏️ 직접 입력';
+  categorySelect.appendChild(customOption);
+
+  toggleCustomInput();
+}
+
+// '직접 입력'을 골랐을 때만 입력칸 보여주기
+function toggleCustomInput() {
+  const isCustom = categorySelect.value === CUSTOM_VALUE;
+  customCategoryInput.classList.toggle('hidden', !isCustom);
+  if (!isCustom) {
+    customCategoryInput.value = '';
+  } else {
+    customCategoryInput.focus();
+  }
+}
+
+// ===============================
+// 화면 스타일 바꾸기: Aero <-> Luna
+// ===============================
+function loadTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'luna' ? 'luna' : 'aero';
+  } catch (error) {
+    return 'aero';
+  }
+}
+
+function applyTheme(theme) {
+  // <html data-theme="luna"> 처럼 표시를 붙이면 style.css가 Luna 모양으로 바꿔 줘요
+  document.documentElement.setAttribute('data-theme', theme);
+  themeButtons.forEach(function (button) {
+    button.classList.toggle('active', button.dataset.theme === theme);
+  });
+}
+
+// ===============================
+// 5. 화면 그리기
+// ===============================
+function render() {
+  const month = monthPicker.value; // 예: "2026-11"
+
+  // 다른 달로 바뀌면 다시 10개부터 보여주기
+  if (month !== lastMonth) {
+    visibleCount = PAGE_SIZE;
+    lastMonth = month;
+  }
+
+  // 선택한 달의 내역만 골라서 최신순으로 정렬
+  const monthItems = items
+    .filter(function (item) { return item.date.startsWith(month); })
+    .sort(function (a, b) {
+      if (a.date === b.date) return b.id - a.id;
+      return a.date < b.date ? 1 : -1;
+    });
+
+  renderSummary(monthItems);
+  renderBreakdown(monthItems);
+  renderList(monthItems);
+  renderRatio(monthItems);
+  renderMonthly();
+}
+
+function renderSummary(monthItems) {
+  let income = 0;
+  let expense = 0;
+
+  monthItems.forEach(function (item) {
+    if (item.type === 'income') income += item.amount;
+    else expense += item.amount;
+  });
+
+  const balance = income - expense;
+
+  totalIncomeEl.textContent = formatWon(income);
+  totalExpenseEl.textContent = formatWon(expense);
+  totalBalanceEl.textContent = formatWon(balance);
+  totalBalanceEl.classList.toggle('negative', balance < 0);
+}
+
+function renderBreakdown(monthItems) {
+  breakdownList.innerHTML = '';
+
+  const expenses = monthItems.filter(function (item) { return item.type === 'expense'; });
+  breakdownEmpty.classList.toggle('hidden', expenses.length > 0);
+
+  // 카테고리별 합계 구하기
+  const sums = {};
+  let totalExpense = 0;
+  expenses.forEach(function (item) {
+    sums[item.category] = (sums[item.category] || 0) + item.amount;
+    totalExpense += item.amount;
+  });
+
+  // 많이 쓴 순서대로 보여주기
+  Object.keys(sums)
+    .sort(function (a, b) { return sums[b] - sums[a]; })
+    .forEach(function (category) {
+      const percent = Math.round((sums[category] / totalExpense) * 100);
+
+      const li = document.createElement('li');
+      li.className = 'breakdown-item';
+
+      const top = document.createElement('div');
+      top.className = 'breakdown-top';
+
+      const name = document.createElement('span');
+      name.textContent = category;
+
+      const value = document.createElement('span');
+      value.textContent = formatWon(sums[category]);
+      const percentEl = document.createElement('span');
+      percentEl.className = 'percent';
+      percentEl.textContent = percent + '%';
+      value.appendChild(percentEl);
+
+      top.appendChild(name);
+      top.appendChild(value);
+
+      const barBg = document.createElement('div');
+      barBg.className = 'bar-bg';
+      const barFill = document.createElement('div');
+      barFill.className = 'bar-fill';
+      barFill.style.width = percent + '%';
+      barBg.appendChild(barFill);
+
+      li.appendChild(top);
+      li.appendChild(barBg);
+      breakdownList.appendChild(li);
+    });
+}
+
+function renderList(monthItems) {
+  entryList.innerHTML = '';
+  entryEmpty.classList.toggle('hidden', monthItems.length > 0);
+
+  // 화면에는 visibleCount개(처음엔 10개)까지만 보여줘요.
+  // 합계 계산은 전체 내역(monthItems)으로 하니까 금액은 그대로예요.
+  const shownItems = monthItems.slice(0, visibleCount);
+  const remaining = monthItems.length - shownItems.length;
+  moreBtn.classList.toggle('hidden', remaining <= 0);
+  moreBtn.textContent = '더 보기 (' + remaining + '개 남음)';
+
+  // 10개보다 많이 펼쳐져 있을 때만 '처음 10개만 보기' 버튼을 보여줘요
+  collapseBtn.classList.toggle('hidden', shownItems.length <= PAGE_SIZE);
+  collapseBtn.textContent = '처음 ' + PAGE_SIZE + '개만 보기';
+
+  shownItems.forEach(function (item) {
+    const li = document.createElement('li');
+    // 수정 중인 내역에는 'editing' 표시를 달아서 눈에 띄게 해요
+    li.className = 'entry-item' + (item.id === editingId ? ' editing' : '');
+
+    const info = document.createElement('div');
+    info.className = 'entry-info';
+
+    const title = document.createElement('div');
+    title.className = 'entry-title';
+    title.textContent = item.memo ? item.category + ' · ' + item.memo : item.category;
+
+    const date = document.createElement('div');
+    date.className = 'entry-date';
+    date.textContent = item.date;
+
+    info.appendChild(title);
+    info.appendChild(date);
+
+    const right = document.createElement('div');
+    right.className = 'entry-right';
+
+    const amount = document.createElement('span');
+    amount.className = 'entry-amount ' + item.type;
+    amount.textContent = (item.type === 'income' ? '+' : '-') + formatWon(item.amount);
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.className = 'delete-btn';
+    deleteBtn.type = 'button';
+    deleteBtn.textContent = '✕';
+    deleteBtn.setAttribute('aria-label', '삭제');
+    deleteBtn.addEventListener('click', function () {
+      deleteItem(item.id);
+    });
+
+    const editBtn = document.createElement('button');
+    editBtn.className = 'edit-btn';
+    editBtn.type = 'button';
+    editBtn.textContent = '✎';
+    editBtn.title = '수정';
+    editBtn.setAttribute('aria-label', '수정');
+    editBtn.addEventListener('click', function () {
+      startEdit(item.id);
+    });
+
+    right.appendChild(amount);
+    right.appendChild(editBtn);
+    right.appendChild(deleteBtn);
+
+    li.appendChild(info);
+    li.appendChild(right);
+    entryList.appendChild(li);
+  });
+}
+
+// 수입 대비 지출 원그래프 그리기
+function renderRatio(monthItems) {
+  let income = 0;
+  let expense = 0;
+
+  monthItems.forEach(function (item) {
+    if (item.type === 'income') income += item.amount;
+    else expense += item.amount;
+  });
+
+  const RED = '#e25252';   // 지출 색
+  const BLUE = '#4a9ae0';  // 남은 돈 색
+  const GRAY = '#d5dfe8';  // 내역이 없을 때 색
+
+  // 기본값으로 먼저 되돌려 놓기
+  ratioExpense.textContent = formatWon(expense);
+  ratioLeftDot.classList.remove('short');
+  ratioLeftLabel.textContent = '남은 돈';
+
+  if (income === 0 && expense === 0) {
+    // 1) 내역이 아직 없을 때
+    ratioChart.style.background = GRAY;
+    ratioPercent.textContent = '-';
+    ratioCaption.textContent = '내역 없음';
+    ratioLeft.textContent = formatWon(0);
+    ratioMessage.textContent = '이번 달 내역을 추가하면 수입 대비 지출 비율이 나와요.';
+  } else if (income === 0) {
+    // 2) 수입은 없고 지출만 있을 때 (비율을 계산할 수 없어요)
+    ratioChart.style.background = RED;
+    ratioPercent.textContent = '-';
+    ratioCaption.textContent = '수입 없음';
+    ratioLeft.textContent = formatWon(0);
+    ratioMessage.textContent = '이번 달 수입이 없어서 비율을 계산할 수 없어요.';
+  } else if (expense > income) {
+    // 3) 수입보다 더 썼을 때
+    const shortage = expense - income;
+    ratioChart.style.background = RED;
+    ratioPercent.textContent = Math.round((expense / income) * 100) + '%';
+    ratioCaption.textContent = '수입 초과';
+    ratioLeftDot.classList.add('short');
+    ratioLeftLabel.textContent = '부족한 돈';
+    ratioLeft.textContent = formatWon(shortage);
+    ratioMessage.textContent = '수입보다 ' + formatWon(shortage) + ' 더 썼어요!';
+  } else {
+    // 4) 보통의 경우: 수입 중 지출이 차지하는 만큼 붉게 칠하기
+    const left = income - expense;
+    const percent = Math.round((expense / income) * 100);
+    const deg = (expense / income) * 360; // 원은 360도
+    ratioChart.style.background =
+      'conic-gradient(' + RED + ' 0deg ' + deg + 'deg, ' + BLUE + ' ' + deg + 'deg 360deg)';
+    ratioPercent.textContent = percent + '%';
+    ratioCaption.textContent = '지출 비율';
+    ratioLeft.textContent = formatWon(left);
+    ratioMessage.textContent = '수입의 ' + percent + '%를 썼고, ' + formatWon(left) + '이 남았어요.';
+  }
+}
+
+// 큰 금액을 짧게 줄여서 보여주기 (예: 125000 -> 12.5만)
+function formatShort(number) {
+  const abs = Math.abs(number);
+  if (abs >= 100000000) return (abs / 100000000).toFixed(1).replace(/\.0$/, '') + '억';
+  if (abs >= 10000) return (abs / 10000).toFixed(1).replace(/\.0$/, '') + '만';
+  return abs.toLocaleString('ko-KR');
+}
+
+// 월별 수입 / 지출 막대그래프 그리기 (선택한 달을 포함한 최근 6개월)
+function renderMonthly() {
+  const MONTHS_TO_SHOW = 6;
+  const base = monthPicker.value || getTodayString().slice(0, 7); // 예: "2026-11"
+  const baseYear = Number(base.split('-')[0]);
+  const baseMonth = Number(base.split('-')[1]);
+
+  // 1) 최근 6개월 각각의 수입 합계와 지출 합계 계산하기
+  const months = [];
+  for (let i = MONTHS_TO_SHOW - 1; i >= 0; i--) {
+    const d = new Date(baseYear, baseMonth - 1 - i, 1);
+    const key = d.getFullYear() + '-' + pad(d.getMonth() + 1);
+
+    let income = 0;  // 그 달의 수입 합계
+    let expense = 0; // 그 달의 지출 합계
+    let count = 0;   // 그 달의 내역 개수
+    items.forEach(function (item) {
+      if (item.date.startsWith(key)) {
+        if (item.type === 'income') income += item.amount;
+        else expense += item.amount;
+        count++;
+      }
+    });
+
+    months.push({
+      key: key,
+      label: pad(d.getFullYear() % 100) + '.' + pad(d.getMonth() + 1),
+      income: income,
+      expense: expense,
+      count: count
+    });
+  }
+
+  // 2) 수입, 지출을 통틀어 가장 큰 금액을 기준으로 막대 높이 정하기
+  let maxValue = 0;
+  months.forEach(function (m) {
+    maxValue = Math.max(maxValue, m.income, m.expense);
+  });
+
+  // 3) 화면에 그리기
+  monthlyChart.innerHTML = '';
+  monthlyEmpty.classList.toggle('hidden', months.some(function (m) { return m.count > 0; }));
+
+  months.forEach(function (m) {
+    const col = document.createElement('div');
+    col.className = 'month-col' + (m.key === base ? ' current' : '');
+    col.title = m.key + ' 수입 ' + formatWon(m.income) + ' / 지출 ' + formatWon(m.expense);
+
+    // 수입 막대와 지출 막대를 나란히 놓기
+    const area = document.createElement('div');
+    area.className = 'bar-area';
+    area.appendChild(createMonthBar('income', m.income, maxValue));
+    area.appendChild(createMonthBar('expense', m.expense, maxValue));
+
+    const label = document.createElement('div');
+    label.className = 'month-label';
+    label.textContent = m.label;
+
+    const incomeValue = document.createElement('div');
+    incomeValue.className = 'month-value income';
+    incomeValue.textContent = formatShort(m.income);
+
+    const expenseValue = document.createElement('div');
+    expenseValue.className = 'month-value expense';
+    expenseValue.textContent = formatShort(m.expense);
+
+    col.appendChild(area);
+    col.appendChild(label);
+    col.appendChild(incomeValue);
+    col.appendChild(expenseValue);
+    monthlyChart.appendChild(col);
+  });
+}
+
+// 막대 하나 만들기 (kind: 'income' = 수입, 'expense' = 지출)
+function createMonthBar(kind, value, maxValue) {
+  const bar = document.createElement('div');
+  bar.className = 'month-bar ' + kind;
+  if (value > 0) {
+    bar.style.height = (value / maxValue * 100) + '%'; // 가장 큰 금액이 100%
+  } else {
+    bar.classList.add('zero'); // 0원이면 막대를 숨겨요
+  }
+  return bar;
+}
+
+// ===============================
+// 6. 추가 / 삭제
+// ===============================
+function addItem(event) {
+  event.preventDefault(); // 폼을 제출할 때 페이지가 새로고침되는 것을 막아요
+
+  const amount = Number(amountInput.value);
+  if (!dateInput.value || !(amount > 0)) {
+    alert('날짜와 금액(1원 이상)을 확인해 주세요.');
+    return;
+  }
+
+  // 카테고리 정하기: '직접 입력'이면 입력칸의 글자를 사용
+  let category = categorySelect.value;
+  if (category === CUSTOM_VALUE) {
+    category = customCategoryInput.value.trim();
+    if (!category) {
+      alert('카테고리 이름을 입력해 주세요.');
+      customCategoryInput.focus();
+      return;
+    }
+  }
+
+  if (editingId !== null) {
+    // 수정 모드: 고른 내역의 값만 새 값으로 바꿔요 (고유 번호 id는 그대로)
+    const target = items.find(function (item) { return item.id === editingId; });
+    if (target) {
+      target.type = getSelectedType();
+      target.date = dateInput.value;
+      target.category = category;
+      target.amount = Math.round(amount);
+      target.memo = memoInput.value.trim();
+    }
+    exitEditMode();
+  } else {
+    // 추가 모드: 새 내역 만들기
+    items.push({
+      id: Date.now(), // 각 내역을 구분하는 고유 번호
+      type: getSelectedType(),
+      date: dateInput.value,
+      category: category,
+      amount: Math.round(amount),
+      memo: memoInput.value.trim()
+    });
+  }
+  saveItems();
+
+  // 추가한 내역의 달로 화면을 맞춰서 바로 보이게 하기
+  monthPicker.value = dateInput.value.slice(0, 7);
+
+  // 새로 입력한 카테고리가 선택지에 생기도록 목록을 다시 만들고, 방금 쓴 카테고리를 선택해 두기
+  fillCategoryOptions();
+  categorySelect.value = category;
+  toggleCustomInput();
+
+  amountInput.value = '';
+  memoInput.value = '';
+  amountInput.focus();
+
+  render();
+}
+
+// 수정 모드를 끝내고, 폼을 '내역 추가' 모양으로 되돌리기
+function exitEditMode() {
+  editingId = null;
+  formTitle.textContent = '내역 추가';
+  submitBtn.textContent = '추가하기';
+  cancelEditBtn.classList.add('hidden');
+}
+
+// 수정 버튼을 눌렀을 때: 그 내역의 값을 위쪽 폼에 채워 넣고 '수정 모드'로 바꾸기
+function startEdit(id) {
+  const item = items.find(function (target) { return target.id === id; });
+  if (!item) return;
+
+  editingId = id;
+
+  // 수입/지출 선택 -> 그에 맞는 카테고리 목록 만들기 -> 카테고리 선택
+  document.querySelector('input[name="type"][value="' + item.type + '"]').checked = true;
+  fillCategoryOptions();
+  categorySelect.value = item.category;
+  toggleCustomInput();
+
+  dateInput.value = item.date;
+  amountInput.value = item.amount;
+  memoInput.value = item.memo;
+
+  formTitle.textContent = '내역 수정';
+  submitBtn.textContent = '수정 완료';
+  cancelEditBtn.classList.remove('hidden');
+
+  render(); // 수정 중인 내역에 표시를 달기 위해 목록을 다시 그려요
+  form.scrollIntoView({ behavior: 'smooth', block: 'start' }); // 폼이 있는 곳으로 화면 이동
+  amountInput.focus({ preventScroll: true });
+}
+
+// 수정 취소: 아무것도 바꾸지 않고 '내역 추가' 모양으로 되돌리기
+function cancelEdit() {
+  exitEditMode();
+  amountInput.value = '';
+  memoInput.value = '';
+  dateInput.value = getTodayString();
+  fillCategoryOptions();
+  render();
+}
+
+function deleteItem(id) {
+  if (id === editingId) cancelEdit(); // 수정 중인 내역을 지우면 수정 모드도 끝내기
+  items = items.filter(function (item) { return item.id !== id; });
+  saveItems();
+  fillCategoryOptions(); // 안 쓰게 된 직접 입력 카테고리를 목록에서 정리
+  render();
+}
+
+// ===============================
+// 7. 시작할 때 실행
+// ===============================
+typeRadios.forEach(function (radio) {
+  radio.addEventListener('change', fillCategoryOptions);
+});
+categorySelect.addEventListener('change', toggleCustomInput);
+form.addEventListener('submit', addItem);
+cancelEditBtn.addEventListener('click', cancelEdit);
+monthPicker.addEventListener('change', render);
+moreBtn.addEventListener('click', function () {
+  visibleCount += PAGE_SIZE; // 누를 때마다 10개씩 더 보여주기
+  render();
+});
+
+// 길게 펼쳐진 목록을 다시 처음 10개만 보이게 줄이기
+collapseBtn.addEventListener('click', function () {
+  visibleCount = PAGE_SIZE;
+  render();
+  // 목록이 짧아졌으니, 내역 창의 맨 위로 화면을 올려 줘요
+  entryBody.closest('.panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+// 내역 창 전체 접기 / 펼치기 (제목 줄의 버튼)
+entryToggleBtn.addEventListener('click', function () {
+  const willCollapse = !entryBody.classList.contains('hidden');
+  entryBody.classList.toggle('hidden', willCollapse);
+  entryToggleBtn.textContent = willCollapse ? '▼ 펼치기' : '▲ 접기';
+  entryToggleBtn.setAttribute('aria-expanded', willCollapse ? 'false' : 'true');
+});
+
+themeButtons.forEach(function (button) {
+  button.addEventListener('click', function () {
+    const theme = button.dataset.theme;
+    applyTheme(theme);
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch (error) {
+      // 저장이 안 되어도 화면은 바뀌어요
+    }
+  });
+});
+applyTheme(loadTheme());
+
+dateInput.value = getTodayString();
+monthPicker.value = getTodayString().slice(0, 7);
+fillCategoryOptions();
+render();

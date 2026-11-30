@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lunaero MoneyLog</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- 저장해 둔 화면 스타일을 화면이 그려지기 전에 먼저 적용해요 (깜빡임 방지) -->
+  <script>
+    try {
+      if (localStorage.getItem('ledger-theme') === 'luna') {
+        document.documentElement.setAttribute('data-theme', 'luna');
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <main class="container">
+
+    <!-- 첫 화면: 제목 + 월 선택 + 합계 -->
+    <header class="header">
+      <div>
+        <h1>💸 내 돈 어디 갔지?</h1>
+        <p class="subtitle">쓴 돈, 받은 돈을 바로 적고 한눈에 확인하세요</p>
+      </div>
+      <div class="header-right">
+        <!-- 화면 스타일 바꾸기 버튼 -->
+        <div class="theme-switch" role="group" aria-label="화면 스타일">
+          <button type="button" class="theme-btn" data-theme="aero">Aero</button>
+          <button type="button" class="theme-btn" data-theme="luna">Luna</button>
+        </div>
+        <input type="month" id="month-picker" aria-label="월 선택">
+      </div>
+    </header>
+
+    <section class="summary">
+      <div class="card income">
+        <span class="label">수입</span>
+        <strong id="total-income">0원</strong>
+      </div>
+      <div class="card expense">
+        <span class="label">지출</span>
+        <strong id="total-expense">0원</strong>
+      </div>
+      <div class="card balance">
+        <span class="label">잔액</span>
+        <strong id="total-balance">0원</strong>
+      </div>
+    </section>
+
+    <!-- 위쪽 묶음: 왼쪽 = 내역 추가 / 오른쪽 = 어디에 썼을까 + 내역 (큰 화면에서만 좌우로 나뉘어요) -->
+    <div class="layout-top">
+
+      <div class="layout-col">
+        <!-- 입력 폼 -->
+        <section class="panel">
+          <h2 id="form-title">내역 추가</h2>
+          <form id="entry-form">
+            <div class="type-toggle">
+              <label class="type-option">
+                <input type="radio" name="type" value="expense" checked>
+                <span>지출</span>
+              </label>
+              <label class="type-option">
+                <input type="radio" name="type" value="income">
+                <span>수입</span>
+              </label>
+            </div>
+
+            <div class="form-row">
+              <label for="date-input">날짜</label>
+              <input type="date" id="date-input" required>
+            </div>
+
+            <div class="form-row">
+              <label for="category-select">카테고리</label>
+              <select id="category-select"></select>
+              <!-- '직접 입력'을 골랐을 때만 보이는 입력칸 -->
+              <input type="text" id="custom-category-input" class="hidden" style="margin-top: 8px;" maxlength="12" placeholder="카테고리를 직접 입력 (예: 교재비)">
+            </div>
+
+            <div class="form-row">
+              <label for="amount-input">금액 (원)</label>
+              <input type="number" id="amount-input" min="1" step="1" placeholder="예: 4500" required>
+            </div>
+
+            <div class="form-row">
+              <label for="memo-input">메모 (선택)</label>
+              <input type="text" id="memo-input" maxlength="30" placeholder="예: 학식, 편의점">
+            </div>
+
+            <button type="submit" id="submit-btn" class="submit-btn">추가하기</button>
+            <!-- 수정 중일 때만 보이는 취소 버튼 (더 보기 버튼과 같은 모양을 써요) -->
+            <button type="button" id="cancel-edit-btn" class="more-btn hidden">수정 취소</button>
+          </form>
+        </section>
+      </div>
+
+      <div class="layout-col">
+        <!-- 카테고리별 지출 -->
+        <section class="panel">
+          <h2>어디에 썼을까?</h2>
+          <ul id="breakdown-list" class="breakdown-list"></ul>
+          <p id="breakdown-empty" class="empty-text">이번 달 지출 내역이 아직 없어요.</p>
+        </section>
+
+        <!-- 내역 목록 -->
+        <section class="panel">
+          <h2 class="panel-title-row">
+            <span>내역</span>
+            <!-- 내역 창 전체를 접고 펼치는 버튼 -->
+            <button type="button" id="entry-toggle-btn" class="panel-toggle" aria-expanded="true">▲ 접기</button>
+          </h2>
+          <!-- 접을 때 한꺼번에 숨겨지는 영역 -->
+          <div id="entry-body">
+            <ul id="entry-list" class="entry-list"></ul>
+            <p id="entry-empty" class="empty-text">이번 달 내역이 아직 없어요. 위에서 추가해 보세요!</p>
+            <div class="list-actions">
+              <button type="button" id="more-btn" class="more-btn hidden">더 보기</button>
+              <button type="button" id="collapse-btn" class="more-btn hidden">처음 10개만 보기</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </div>
+
+    <!-- 아래쪽 묶음: 왼쪽 = 원그래프 / 오른쪽 = 월별 막대그래프 (큰 화면에서만 좌우로 나뉘어요) -->
+    <div class="layout-bottom">
+
+      <!-- 수입 대비 지출 원그래프 -->
+      <section class="panel">
+        <h2>수입 대비 지출</h2>
+        <div class="ratio-wrap">
+          <div id="ratio-chart" class="ratio-chart">
+            <div class="ratio-center">
+              <strong id="ratio-percent">-</strong>
+              <span id="ratio-caption">내역 없음</span>
+            </div>
+          </div>
+          <ul class="ratio-legend">
+            <li>
+              <span class="dot expense-dot"></span>
+              <span>지출</span>
+              <strong id="ratio-expense">0원</strong>
+            </li>
+            <li>
+              <span id="ratio-left-dot" class="dot left-dot"></span>
+              <span id="ratio-left-label">남은 돈</span>
+              <strong id="ratio-left">0원</strong>
+            </li>
+          </ul>
+        </div>
+        <p id="ratio-message" class="ratio-message"></p>
+      </section>
+
+      <!-- 월별 남은 돈 / 초과 지출 막대그래프 -->
+      <section class="panel">
+        <h2>월별 수입 / 지출</h2>
+        <p class="monthly-note">선택한 달을 포함한 최근 6개월의 수입과 지출이에요.</p>
+        <div id="monthly-chart" class="monthly-chart"></div>
+        <div class="monthly-legend">
+          <span><span class="dot left-dot"></span>수입</span>
+          <span><span class="dot expense-dot"></span>지출</span>
+        </div>
+        <p id="monthly-empty" class="empty-text hidden">최근 6개월 내역이 아직 없어요.</p>
+      </section>
+
+    </div>
+
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
