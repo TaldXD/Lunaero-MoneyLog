@@ -1,4 +1,21 @@
 // ===============================
+// 0. Supabase 설정 (로그인 / 회원가입)
+// ===============================
+// Supabase 대시보드의 Project Settings -> API 화면에서 복사해 아래 따옴표 안에 붙여 넣으세요.
+const SUPABASE_URL = 'https://amscnldhplbezklxqcdh.supabase.co';  // 예: 'https://abcdefg.supabase.co'  (Project URL)
+const SUPABASE_KEY = 'sb_publishable_vUwecqshEqgv8eg0iyunow_L4C-hXKI';  // 예: 'sb_publishable_...'  (publishable 키만! secret 키는 절대 넣지 마세요)
+
+// Supabase와 연결하는 도구의 이름은 db예요.
+// (supabase라는 이름은 불러온 라이브러리가 이미 쓰고 있어서, 다른 이름인 db를 썼어요)
+let db = null;
+try {
+  db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+} catch (error) {
+  // 주소/키가 비어 있거나, 라이브러리를 못 불러오면 여기로 와요
+  console.error('Supabase 연결 실패: SUPABASE_URL, SUPABASE_KEY를 확인해 주세요.', error);
+}
+
+// ===============================
 // 1. 기본 설정
 // ===============================
 const THEME_KEY = 'ledger-theme'; // 선택한 화면 스타일(Aero/Luna)을 저장할 이름표
@@ -44,6 +61,18 @@ const cancelEditBtn = document.getElementById('cancel-edit-btn');
 const entryBody = document.getElementById('entry-body');
 const entryToggleBtn = document.getElementById('entry-toggle-btn');
 const collapseBtn = document.getElementById('collapse-btn');
+
+// 로그인 / 회원가입에 쓰는 요소
+const authScreen = document.getElementById('auth-screen');
+const appScreen = document.getElementById('app-screen');
+const authForm = document.getElementById('auth-form');
+const authTitle = document.getElementById('auth-title');
+const authEmail = document.getElementById('auth-email');
+const authPassword = document.getElementById('auth-password');
+const authSubmitBtn = document.getElementById('auth-submit-btn');
+const authSwitchBtn = document.getElementById('auth-switch-btn');
+const authMessage = document.getElementById('auth-message');
+const logoutBtn = document.getElementById('logout-btn');
 
 // 월별 남은 돈 / 초과 지출 막대그래프
 const monthlyChart = document.getElementById('monthly-chart');
@@ -641,3 +670,128 @@ dateInput.value = getTodayString();
 monthPicker.value = getTodayString().slice(0, 7);
 fillCategoryOptions();
 render();
+
+// ===============================
+// 8. 로그인 / 회원가입 (Supabase)
+// ===============================
+const CONNECT_ERROR_MESSAGE =
+  'Supabase에 연결하지 못했어요. script.js 맨 위의 SUPABASE_URL, SUPABASE_KEY를 확인해 주세요.';
+
+let authMode = 'login'; // 지금 화면이 'login'(로그인)인지 'signup'(회원가입)인지
+
+// 안내/오류 문구 보여주기 (isError가 true면 빨간 글씨)
+function setAuthMessage(text, isError) {
+  authMessage.textContent = text;
+  authMessage.style.color = isError ? '#c0280e' : '';
+  authMessage.classList.toggle('hidden', !text);
+}
+
+// 로그인 화면 <-> 회원가입 화면 바꾸기
+function setAuthMode(mode) {
+  authMode = mode;
+  const isLogin = mode === 'login';
+  authTitle.textContent = isLogin ? '로그인' : '회원가입';
+  authSubmitBtn.textContent = isLogin ? '로그인' : '회원가입';
+  authSwitchBtn.textContent = isLogin ? '계정이 없나요? 회원가입' : '이미 계정이 있나요? 로그인';
+  authPassword.autocomplete = isLogin ? 'current-password' : 'new-password';
+  setAuthMessage('', false);
+}
+
+// 로그인 상태에 따라 보여줄 화면 고르기 (session이 있으면 로그인된 상태)
+function showScreen(session) {
+  const loggedIn = !!session;
+  authScreen.classList.toggle('hidden', loggedIn);  // 로그인 전 화면
+  appScreen.classList.toggle('hidden', !loggedIn);  // 가계부 화면
+  if (loggedIn) {
+    logoutBtn.title = session.user.email + ' (로그아웃)';
+    authPassword.value = ''; // 비밀번호 칸은 비워 두기
+  }
+}
+
+// Supabase가 영어로 주는 오류 문장을 한국어로 바꿔 주기
+function translateAuthError(error) {
+  const text = (error && error.message ? error.message : '').toLowerCase();
+  if (text.includes('invalid login credentials')) return '이메일 또는 비밀번호가 맞지 않아요.';
+  if (text.includes('email not confirmed')) return '이메일 인증이 아직 안 됐어요. 받은 메일의 링크를 먼저 눌러 주세요.';
+  if (text.includes('already registered')) return '이미 가입된 이메일이에요. 로그인해 주세요.';
+  if (text.includes('at least')) return '비밀번호가 너무 짧아요. 6자 이상으로 입력해 주세요.';
+  if (text.includes('validate email')) return '이메일 형식이 올바르지 않아요.';
+  if (text.includes('rate limit')) return '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.';
+  return '문제가 생겼어요: ' + (error && error.message ? error.message : '알 수 없는 오류');
+}
+
+// 로그인 / 회원가입 버튼을 눌렀을 때
+// (async/await: 인터넷으로 보낸 요청의 결과가 올 때까지 기다렸다가 다음 줄을 실행해요)
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+
+  if (!db) {
+    setAuthMessage(CONNECT_ERROR_MESSAGE, true);
+    return;
+  }
+
+  const email = authEmail.value.trim();
+  const password = authPassword.value;
+
+  authSubmitBtn.disabled = true; // 두 번 눌리지 않게 잠깐 막아요
+  setAuthMessage('잠시만 기다려 주세요...', false);
+
+  try {
+    if (authMode === 'login') {
+      // 로그인
+      const result = await db.auth.signInWithPassword({ email: email, password: password });
+      if (result.error) {
+        setAuthMessage(translateAuthError(result.error), true);
+      } else {
+        setAuthMessage('', false); // 성공하면 아래 onAuthStateChange가 가계부 화면으로 바꿔 줘요
+      }
+    } else {
+      // 회원가입
+      const result = await db.auth.signUp({ email: email, password: password });
+      const user = result.data ? result.data.user : null;
+      if (result.error) {
+        setAuthMessage(translateAuthError(result.error), true);
+      } else if (result.data.session) {
+        setAuthMessage('', false); // 이메일 확인 기능이 꺼져 있으면 가입과 동시에 로그인돼요
+      } else if (user && user.identities && user.identities.length === 0) {
+        setAuthMessage('이미 가입된 이메일이에요. 로그인해 주세요.', true);
+      } else {
+        setAuthMode('login');
+        setAuthMessage('가입 확인 메일을 보냈어요. 메일의 링크를 누른 뒤 로그인해 주세요.', false);
+      }
+    }
+  } catch (error) {
+    setAuthMessage('인터넷 연결을 확인하고 다시 시도해 주세요.', true);
+  } finally {
+    authSubmitBtn.disabled = false;
+  }
+}
+
+authForm.addEventListener('submit', handleAuthSubmit);
+
+authSwitchBtn.addEventListener('click', function () {
+  setAuthMode(authMode === 'login' ? 'signup' : 'login');
+});
+
+logoutBtn.addEventListener('click', async function () {
+  if (db) await db.auth.signOut(); // 로그아웃하면 아래 onAuthStateChange가 로그인 화면으로 바꿔 줘요
+});
+
+setAuthMode('login');
+
+if (db) {
+  // 로그인 상태가 바뀔 때마다(로그인, 로그아웃 등) 알려 줘요
+  db.auth.onAuthStateChange(function (event, session) {
+    showScreen(session);
+  });
+
+  // 페이지를 열 때(새로고침 포함), 브라우저에 저장된 로그인 정보를 확인해요
+  // -> Supabase가 로그인 정보를 브라우저에 알아서 저장해 두기 때문에 새로고침해도 로그인이 유지돼요
+  db.auth.getSession().then(function (result) {
+    showScreen(result.data.session);
+  });
+} else {
+  // 연결 정보가 없으면 로그인 화면과 안내 문구만 보여줘요
+  showScreen(null);
+  setAuthMessage(CONNECT_ERROR_MESSAGE, true);
+}

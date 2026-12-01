@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Lunaero MoneyLog</title>
+  <title>용돈 가계부</title>
   <link rel="stylesheet" href="style.css">
   <!-- 저장해 둔 화면 스타일을 화면이 그려지기 전에 먼저 적용해요 (깜빡임 방지) -->
   <script>
@@ -17,10 +17,44 @@
 <body>
   <main class="container">
 
+    <!-- ===== 로그인 전 화면: 로그인 / 회원가입만 보여요 ===== -->
+    <div id="auth-screen" class="hidden">
+      <header class="header" style="justify-content: center; text-align: center;">
+        <div>
+          <h1>💸 내 돈 어디 갔지?</h1>
+          <p class="subtitle">로그인하고 나만의 가계부를 시작하세요</p>
+        </div>
+      </header>
+
+      <section class="panel" style="max-width: 420px; margin: 24px auto;">
+        <h2 id="auth-title">로그인</h2>
+        <form id="auth-form">
+          <div class="form-row">
+            <label for="auth-email">이메일</label>
+            <input type="email" id="auth-email" required autocomplete="email" placeholder="example@email.com">
+          </div>
+
+          <div class="form-row">
+            <label for="auth-password">비밀번호</label>
+            <input type="password" id="auth-password" required minlength="6" autocomplete="current-password" placeholder="6자 이상">
+          </div>
+
+          <button type="submit" id="auth-submit-btn" class="submit-btn">로그인</button>
+          <!-- 로그인 <-> 회원가입 화면을 바꾸는 버튼 (더 보기 버튼과 같은 모양을 써요) -->
+          <button type="button" id="auth-switch-btn" class="more-btn">계정이 없나요? 회원가입</button>
+          <!-- 오류나 안내 문구가 나오는 곳 -->
+          <p id="auth-message" class="empty-text hidden"></p>
+        </form>
+      </section>
+    </div>
+
+    <!-- ===== 로그인 후 화면: 가계부 + 로그아웃 버튼 ===== -->
+    <div id="app-screen" class="hidden">
+
     <!-- 첫 화면: 제목 + 월 선택 + 합계 -->
     <header class="header">
       <div>
-        <h1>💸 Lunaero-MoneyLog</h1>
+        <h1>💸 내 돈 어디 갔지?</h1>
         <p class="subtitle">쓴 돈, 받은 돈을 바로 적고 한눈에 확인하세요</p>
       </div>
       <div class="header-right">
@@ -30,6 +64,8 @@
           <button type="button" class="theme-btn" data-theme="luna">Luna</button>
         </div>
         <input type="month" id="month-picker" aria-label="월 선택">
+        <!-- 로그아웃 버튼 (모양은 '추가하기' 버튼과 같고 크기만 작게 줬어요) -->
+        <button type="button" id="logout-btn" class="submit-btn" style="width: auto; padding: 7px 14px; font-size: 0.9rem;">로그아웃</button>
       </div>
     </header>
 
@@ -43,7 +79,7 @@
         <strong id="total-expense">0원</strong>
       </div>
       <div class="card balance">
-        <span class="label">잔액</span>
+        <span class="label">합계</span>
         <strong id="total-balance">0원</strong>
       </div>
     </section>
@@ -81,7 +117,7 @@
 
             <div class="form-row">
               <label for="amount-input">금액 (원)</label>
-              <input type="number" id="amount-input" min="1" step="1" placeholder="예: 4500" required>
+              <input type="number" id="amount-input" min="1" max="2000000000" step="1" placeholder="예: 4500" required>
             </div>
 
             <div class="form-row">
@@ -168,8 +204,12 @@
 
     </div>
 
+    </div> <!-- app-screen 끝 -->
+
   </main>
 
+  <!-- Supabase 라이브러리 (CDN으로 불러와요) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="script.js"></script>
 </body>
 </html>
