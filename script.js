@@ -93,6 +93,8 @@ const ratioMessage = document.getElementById('ratio-message');
 // ===============================
 // localStorage: 브라우저 안에 데이터를 저장하는 공간.
 // 새로고침해도, 창을 닫았다 열어도 남아 있어요.
+// (지금은 쓰지 않아요. 내역은 로그인한 뒤 Supabase에서 불러와요.
+//  삭제/수정을 Supabase로 옮길 때 함께 정리할 예정이에요)
 function loadItems() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -102,11 +104,13 @@ function loadItems() {
   }
 }
 
+// (삭제와 수정은 아직 Supabase로 옮기지 않아서, 이 브라우저에만 저장돼요)
 function saveItems() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
 }
 
-let items = loadItems();
+// 내역은 로그인한 뒤에 Supabase의 transactions 표에서 불러와서 여기에 담아요.
+let items = [];
 let editingId = null; // 지금 수정 중인 내역의 번호 (null이면 수정 중이 아니에요)
 let visibleCount = PAGE_SIZE; // 지금 화면에 보여줄 내역 개수
 let lastMonth = '';           // 직전에 보여준 달 (달이 바뀌었는지 확인용)
@@ -511,7 +515,73 @@ function createMonthBar(kind, value, maxValue) {
 // ===============================
 // 6. 추가 / 삭제
 // ===============================
-function addItem(event) {
+// ---------------------------------------------
+// Supabase의 transactions 표에서 내역 불러오기 / 추가하기
+// (RLS 덕분에 로그인한 '내' 내역만 오고, id와 user_id는 DB가 알아서 채워줘요)
+// ---------------------------------------------
+
+// 내 내역을 모두 불러와서 items에 담아요.
+// 성공하면 true, 실패하면 오류 알림을 띄우고 false를 돌려줘요.
+async function loadTransactions() {
+  if (!db) return false;
+
+  const ROWS_PER_REQUEST = 1000; // Supabase는 한 번에 최대 1000줄까지만 보내줘서 나눠서 불러와요
+  let allRows = [];
+  let start = 0;
+
+  try {
+    while (true) {
+      const result = await db
+        .from('transactions')
+        .select('id, date, type, category, memo, amount')
+        .order('id', { ascending: true })
+        .range(start, start + ROWS_PER_REQUEST - 1);
+
+      if (result.error) {
+        alert('내역을 불러오지 못했어요: ' + result.error.message);
+        return false;
+      }
+
+      allRows = allRows.concat(result.data);
+      if (result.data.length < ROWS_PER_REQUEST) break; // 더 가져올 게 없으면 끝
+      start += ROWS_PER_REQUEST;
+    }
+  } catch (error) {
+    alert('내역을 불러오지 못했어요: ' + error.message);
+    return false;
+  }
+
+  items = allRows;
+  return true;
+}
+
+// 내역 한 줄을 transactions 표에 저장해요. 성공하면 true, 실패하면 오류 알림을 띄우고 false.
+async function insertTransaction(entry) {
+  if (!db) return false;
+
+  try {
+    // id와 user_id는 보내지 않아요. DB가 자동으로 채워줘요.
+    const result = await db.from('transactions').insert({
+      date: entry.date,
+      type: entry.type,
+      category: entry.category,
+      amount: entry.amount,
+      memo: entry.memo
+    });
+
+    if (result.error) {
+      alert('내역을 저장하지 못했어요: ' + result.error.message);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    alert('내역을 저장하지 못했어요: ' + error.message);
+    return false;
+  }
+}
+
+// (async: 이 함수 안에서 await로 인터넷 요청의 결과를 기다릴 수 있어요)
+async function addItem(event) {
   event.preventDefault(); // 폼을 제출할 때 페이지가 새로고침되는 것을 막아요
 
   const amount = Number(amountInput.value);
@@ -533,6 +603,7 @@ function addItem(event) {
 
   if (editingId !== null) {
     // 수정 모드: 고른 내역의 값만 새 값으로 바꿔요 (고유 번호 id는 그대로)
+    // (수정은 아직 Supabase로 옮기지 않아서, 이 브라우저에서만 고쳐져요)
     const target = items.find(function (item) { return item.id === editingId; });
     if (target) {
       target.type = getSelectedType();
@@ -542,18 +613,24 @@ function addItem(event) {
       target.memo = memoInput.value.trim();
     }
     exitEditMode();
+    saveItems();
   } else {
-    // 추가 모드: 새 내역 만들기
-    items.push({
-      id: Date.now(), // 각 내역을 구분하는 고유 번호
+    // 추가 모드: Supabase의 transactions 표에 저장한 뒤, 내역을 다시 불러와요
+    submitBtn.disabled = true; // 두 번 눌리지 않게 잠깐 막아요
+    const saved = await insertTransaction({
       type: getSelectedType(),
       date: dateInput.value,
       category: category,
       amount: Math.round(amount),
       memo: memoInput.value.trim()
     });
+    if (!saved) {
+      submitBtn.disabled = false;
+      return; // 저장에 실패하면 입력한 값을 그대로 두고 멈춰요 (오류 알림은 이미 떴어요)
+    }
+    await loadTransactions(); // 방금 추가한 내역까지 포함해서 다시 불러오기
+    submitBtn.disabled = false;
   }
-  saveItems();
 
   // 추가한 내역의 달로 화면을 맞춰서 바로 보이게 하기
   monthPicker.value = dateInput.value.slice(0, 7);
@@ -779,16 +856,47 @@ logoutBtn.addEventListener('click', async function () {
 
 setAuthMode('login');
 
+// 내역을 마지막으로 불러온 사용자의 id를 기억해 둬요 (같은 사용자면 다시 불러오지 않으려고요)
+let loadedUserId = null;
+
+// 로그인 상태가 확인될 때마다 실행돼요 (session이 있으면 로그인된 상태)
+function handleSession(session) {
+  showScreen(session);
+
+  if (session) {
+    // 로그인 상태 알림은 여러 번 올 수 있어서, 같은 사용자면 한 번만 불러와요
+    if (session.user.id !== loadedUserId) {
+      loadedUserId = session.user.id;
+      // 로그인 상태 알림 안에서 바로 Supabase를 부르면 멈출 수 있어서, 잠깐 뒤에 실행해요
+      setTimeout(loadAndShowTransactions, 0);
+    }
+  } else {
+    // 로그아웃: 화면의 내역을 비워요
+    loadedUserId = null;
+    items = [];
+    cancelEdit(); // 수정 중이던 입력도 정리하고, 화면을 다시 그려요
+  }
+}
+
+// 내 내역을 불러와서 화면에 보여주기
+async function loadAndShowTransactions() {
+  const ok = await loadTransactions();
+  if (ok) {
+    fillCategoryOptions(); // 불러온 내역에 있는 직접 입력 카테고리도 선택지에 넣어요
+    render();
+  }
+}
+
 if (db) {
   // 로그인 상태가 바뀔 때마다(로그인, 로그아웃 등) 알려 줘요
   db.auth.onAuthStateChange(function (event, session) {
-    showScreen(session);
+    handleSession(session);
   });
 
   // 페이지를 열 때(새로고침 포함), 브라우저에 저장된 로그인 정보를 확인해요
   // -> Supabase가 로그인 정보를 브라우저에 알아서 저장해 두기 때문에 새로고침해도 로그인이 유지돼요
   db.auth.getSession().then(function (result) {
-    showScreen(result.data.session);
+    handleSession(result.data.session);
   });
 } else {
   // 연결 정보가 없으면 로그인 화면과 안내 문구만 보여줘요
