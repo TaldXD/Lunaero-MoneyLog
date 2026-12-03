@@ -2,8 +2,8 @@
 // 0. Supabase 설정 (로그인 / 회원가입)
 // ===============================
 // Supabase 대시보드의 Project Settings -> API 화면에서 복사해 아래 따옴표 안에 붙여 넣으세요.
-const SUPABASE_URL = 'https://amscnldhplbezklxqcdh.supabase.co';  // 예: 'https://abcdefg.supabase.co'  (Project URL)
-const SUPABASE_KEY = 'sb_publishable_vUwecqshEqgv8eg0iyunow_L4C-hXKI';  // 예: 'sb_publishable_...'  (publishable 키만! secret 키는 절대 넣지 마세요)
+const SUPABASE_URL = '';  // 예: 'https://abcdefg.supabase.co'  (Project URL)
+const SUPABASE_KEY = '';  // 예: 'sb_publishable_...'  (publishable 키만! secret 키는 절대 넣지 마세요)
 
 // Supabase와 연결하는 도구의 이름은 db예요.
 // (supabase라는 이름은 불러온 라이브러리가 이미 쓰고 있어서, 다른 이름인 db를 썼어요)
@@ -19,7 +19,6 @@ try {
 // 1. 기본 설정
 // ===============================
 const THEME_KEY = 'ledger-theme'; // 선택한 화면 스타일(Aero/Luna)을 저장할 이름표
-const STORAGE_KEY = 'ledger-items'; // 브라우저에 저장할 때 쓰는 이름표
 const CUSTOM_VALUE = '__custom__';  // '직접 입력' 선택지를 구분하는 값
 const PAGE_SIZE = 10;               // 내역을 한 번에 보여줄 개수
 
@@ -91,24 +90,7 @@ const ratioMessage = document.getElementById('ratio-message');
 // ===============================
 // 3. 데이터 저장/불러오기
 // ===============================
-// localStorage: 브라우저 안에 데이터를 저장하는 공간.
-// 새로고침해도, 창을 닫았다 열어도 남아 있어요.
-// (지금은 쓰지 않아요. 내역은 로그인한 뒤 Supabase에서 불러와요.
-//  삭제/수정을 Supabase로 옮길 때 함께 정리할 예정이에요)
-function loadItems() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : [];
-  } catch (error) {
-    return [];
-  }
-}
-
-// (삭제와 수정은 아직 Supabase로 옮기지 않아서, 이 브라우저에만 저장돼요)
-function saveItems() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-}
-
+// 내역의 추가/수정/삭제/불러오기는 모두 Supabase의 transactions 표를 써요. (6번 구역)
 // 내역은 로그인한 뒤에 Supabase의 transactions 표에서 불러와서 여기에 담아요.
 let items = [];
 let editingId = null; // 지금 수정 중인 내역의 번호 (null이면 수정 중이 아니에요)
@@ -516,7 +498,7 @@ function createMonthBar(kind, value, maxValue) {
 // 6. 추가 / 삭제
 // ===============================
 // ---------------------------------------------
-// Supabase의 transactions 표에서 내역 불러오기 / 추가하기
+// Supabase의 transactions 표에서 내역 불러오기 / 추가하기 / 고치기 / 지우기
 // (RLS 덕분에 로그인한 '내' 내역만 오고, id와 user_id는 DB가 알아서 채워줘요)
 // ---------------------------------------------
 
@@ -580,6 +562,39 @@ async function insertTransaction(entry) {
   }
 }
 
+// transactions 표에서 그 내역(id)의 줄을 새 값으로 고쳐요. 성공하면 true, 실패하면 오류 알림을 띄우고 false.
+async function updateTransaction(id, entry) {
+  if (!db) return false;
+
+  try {
+    const result = await db
+      .from('transactions')
+      .update({
+        date: entry.date,
+        type: entry.type,
+        category: entry.category,
+        amount: entry.amount,
+        memo: entry.memo
+      })
+      .eq('id', id)      // id가 같은 줄만 고쳐요
+      .select('id');     // 실제로 고쳐진 줄을 돌려받아요 (아무 줄도 안 고쳐졌는지 확인하려고요)
+
+    if (result.error) {
+      alert('내역을 고치지 못했어요: ' + result.error.message);
+      return false;
+    }
+    if (!result.data || result.data.length === 0) {
+      // 오류는 없는데 고쳐진 줄이 0개 -> 수정 권한/정책이 없을 때 이렇게 돼요
+      alert('내역을 고치지 못했어요: 고칠 내역을 찾지 못했거나 수정 권한이 없어요. (수정용 SQL을 실행했는지 확인해 주세요)');
+      return false;
+    }
+    return true;
+  } catch (error) {
+    alert('내역을 고치지 못했어요: ' + error.message);
+    return false;
+  }
+}
+
 // (async: 이 함수 안에서 await로 인터넷 요청의 결과를 기다릴 수 있어요)
 async function addItem(event) {
   event.preventDefault(); // 폼을 제출할 때 페이지가 새로고침되는 것을 막아요
@@ -602,18 +617,22 @@ async function addItem(event) {
   }
 
   if (editingId !== null) {
-    // 수정 모드: 고른 내역의 값만 새 값으로 바꿔요 (고유 번호 id는 그대로)
-    // (수정은 아직 Supabase로 옮기지 않아서, 이 브라우저에서만 고쳐져요)
-    const target = items.find(function (item) { return item.id === editingId; });
-    if (target) {
-      target.type = getSelectedType();
-      target.date = dateInput.value;
-      target.category = category;
-      target.amount = Math.round(amount);
-      target.memo = memoInput.value.trim();
+    // 수정 모드: Supabase의 transactions 표에서 그 내역(id)을 고친 뒤, 내역을 다시 불러와요
+    submitBtn.disabled = true; // 두 번 눌리지 않게 잠깐 막아요
+    const updated = await updateTransaction(editingId, {
+      type: getSelectedType(),
+      date: dateInput.value,
+      category: category,
+      amount: Math.round(amount),
+      memo: memoInput.value.trim()
+    });
+    if (!updated) {
+      submitBtn.disabled = false;
+      return; // 고치지 못했으면 입력한 값을 그대로 두고 멈춰요 (오류 알림은 이미 떴어요)
     }
     exitEditMode();
-    saveItems();
+    await loadTransactions(); // 고친 결과를 반영해서 다시 불러오기
+    submitBtn.disabled = false;
   } else {
     // 추가 모드: Supabase의 transactions 표에 저장한 뒤, 내역을 다시 불러와요
     submitBtn.disabled = true; // 두 번 눌리지 않게 잠깐 막아요
@@ -691,12 +710,37 @@ function cancelEdit() {
   render();
 }
 
-function deleteItem(id) {
-  if (id === editingId) cancelEdit(); // 수정 중인 내역을 지우면 수정 모드도 끝내기
-  items = items.filter(function (item) { return item.id !== id; });
-  saveItems();
-  fillCategoryOptions(); // 안 쓰게 된 직접 입력 카테고리를 목록에서 정리
-  render();
+// transactions 표에서 그 내역(id)의 줄을 지워요. 성공하면 true, 실패하면 오류 알림을 띄우고 false.
+// (RLS 덕분에 내 내역만 지울 수 있어요)
+async function deleteTransaction(id) {
+  if (!db) return false;
+
+  try {
+    const result = await db.from('transactions').delete().eq('id', id); // id가 같은 줄만 지워요
+    if (result.error) {
+      alert('내역을 지우지 못했어요: ' + result.error.message);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    alert('내역을 지우지 못했어요: ' + error.message);
+    return false;
+  }
+}
+
+// 삭제 버튼을 눌렀을 때: DB에서 지운 뒤, 내역을 다시 불러와요
+async function deleteItem(id) {
+  const deleted = await deleteTransaction(id);
+  if (!deleted) return; // 지우지 못했으면 아무것도 바꾸지 않고 멈춰요 (오류 알림은 이미 떴어요)
+
+  await loadTransactions(); // 지운 결과를 반영해서 다시 불러오기
+
+  if (id === editingId) {
+    cancelEdit(); // 수정 중인 내역을 지웠다면 수정 모드도 끝내기 (목록도 다시 그려져요)
+  } else {
+    fillCategoryOptions(); // 안 쓰게 된 직접 입력 카테고리를 목록에서 정리
+    render();
+  }
 }
 
 // ===============================
