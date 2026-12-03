@@ -2,8 +2,8 @@
 // 0. Supabase 설정 (로그인 / 회원가입)
 // ===============================
 // Supabase 대시보드의 Project Settings -> API 화면에서 복사해 아래 따옴표 안에 붙여 넣으세요.
-const SUPABASE_URL = '';  // 예: 'https://abcdefg.supabase.co'  (Project URL)
-const SUPABASE_KEY = '';  // 예: 'sb_publishable_...'  (publishable 키만! secret 키는 절대 넣지 마세요)
+const SUPABASE_URL = 'https://amscnldhplbezklxqcdh.supabase.co';  // 예: 'https://abcdefg.supabase.co'  (Project URL)
+const SUPABASE_KEY = 'sb_publishable_vUwecqshEqgv8eg0iyunow_L4C-hXKI';  // 예: 'sb_publishable_...'  (publishable 키만! secret 키는 절대 넣지 마세요)
 
 // Supabase와 연결하는 도구의 이름은 db예요.
 // (supabase라는 이름은 불러온 라이브러리가 이미 쓰고 있어서, 다른 이름인 db를 썼어요)
