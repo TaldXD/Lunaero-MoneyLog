@@ -61,6 +61,16 @@ const entryBody = document.getElementById('entry-body');
 const entryToggleBtn = document.getElementById('entry-toggle-btn');
 const collapseBtn = document.getElementById('collapse-btn');
 
+// 한꺼번에 지우기에 쓰는 요소
+const deleteMonthBtn = document.getElementById('delete-month-btn');
+const resetAllBtn = document.getElementById('reset-all-btn');
+
+// 해외 결제 금액 환산에 쓰는 요소
+const currencySelect = document.getElementById('currency-select');
+const foreignAmountInput = document.getElementById('foreign-amount-input');
+const convertBtn = document.getElementById('convert-btn');
+const rateMessage = document.getElementById('rate-message');
+
 // 로그인 / 회원가입에 쓰는 요소
 const authScreen = document.getElementById('auth-screen');
 const appScreen = document.getElementById('app-screen');
@@ -743,6 +753,168 @@ async function deleteItem(id) {
   }
 }
 
+// ---------------------------------------------
+// 한꺼번에 지우기: 선택한 달 내역 삭제 / 전체 초기화
+// ---------------------------------------------
+
+// 선택한 달(예: '2026-12')의 내역을 transactions 표에서 모두 지워요.
+async function deleteMonthTransactions(month) {
+  if (!db) return false;
+
+  // 그 달의 첫날(2026-12-01)과 다음 달 첫날(2027-01-01)을 구해요
+  const parts = month.split('-');
+  const firstDay = month + '-01';
+  const nextDate = new Date(Number(parts[0]), Number(parts[1]), 1); // 다음 달 1일
+  const nextFirstDay = nextDate.getFullYear() + '-' + pad(nextDate.getMonth() + 1) + '-01';
+
+  try {
+    const result = await db
+      .from('transactions')
+      .delete()
+      .gte('date', firstDay)      // 그 달 첫날 이상 (같거나 크다)
+      .lt('date', nextFirstDay);  // 다음 달 첫날 미만 (작다)
+
+    if (result.error) {
+      alert('내역을 지우지 못했어요: ' + result.error.message);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    alert('내역을 지우지 못했어요: ' + error.message);
+    return false;
+  }
+}
+
+// 내 내역을 transactions 표에서 전부 지워요. (RLS 덕분에 내 내역만 지워져요)
+async function deleteAllTransactions() {
+  if (!db) return false;
+
+  try {
+    // Supabase는 조건 없이 지우는 것을 막아 둬서, '모든 id(0보다 큰 번호)'라는 조건을 붙여요
+    const result = await db.from('transactions').delete().gt('id', 0);
+
+    if (result.error) {
+      alert('내역을 지우지 못했어요: ' + result.error.message);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    alert('내역을 지우지 못했어요: ' + error.message);
+    return false;
+  }
+}
+
+// 지운 뒤: 내역을 다시 불러와서 화면을 새로 그려요
+async function reloadAfterDelete() {
+  await loadTransactions();
+
+  const stillExists = items.some(function (item) { return item.id === editingId; });
+  if (editingId !== null && !stillExists) {
+    cancelEdit(); // 수정 중이던 내역이 지워졌다면 수정 모드도 끝내기 (목록도 다시 그려져요)
+  } else {
+    fillCategoryOptions(); // 안 쓰게 된 직접 입력 카테고리를 목록에서 정리
+    render();
+  }
+}
+
+// '선택한 달 내역 삭제' 버튼을 눌렀을 때
+async function deleteMonthItems() {
+  const month = monthPicker.value; // 예: "2026-12"
+  if (!month) return;
+
+  const count = items.filter(function (item) { return item.date.startsWith(month); }).length;
+  if (count === 0) {
+    alert(month + '에는 지울 내역이 없어요.');
+    return;
+  }
+
+  if (!confirm(month + ' 내역 ' + count + '개를 모두 지울까요?\n지운 내역은 되돌릴 수 없어요.')) return;
+
+  const deleted = await deleteMonthTransactions(month);
+  if (!deleted) return; // 지우지 못했으면 아무것도 바꾸지 않고 멈춰요 (오류 알림은 이미 떴어요)
+
+  await reloadAfterDelete();
+}
+
+// '전체 초기화' 버튼을 눌렀을 때 (실수로 지우지 않게 두 번 물어봐요)
+async function resetAllItems() {
+  if (items.length === 0) {
+    alert('지울 내역이 없어요.');
+    return;
+  }
+
+  if (!confirm('내 내역 전체 ' + items.length + '개를 모두 지울까요?\n지운 내역은 되돌릴 수 없어요.')) return;
+  if (!confirm('정말 전부 지울까요? 마지막 확인이에요.')) return;
+
+  const deleted = await deleteAllTransactions();
+  if (!deleted) return;
+
+  await reloadAfterDelete();
+}
+
+// ---------------------------------------------
+// 해외 결제 금액을 원화로 바꾸기 (환율은 Frankfurter 사이트에서 가져와요)
+// ---------------------------------------------
+
+// 환율 안내 / 오류 문구 보여주기 (isError가 true면 빨간 글씨, 빈 글자면 숨기기)
+function setRateMessage(text, isError) {
+  rateMessage.textContent = text;
+  rateMessage.style.color = isError ? '#c0280e' : '';
+  rateMessage.classList.toggle('hidden', !text);
+}
+
+// '환율 적용' 버튼을 눌렀을 때
+// (async/await: 인터넷으로 보낸 요청의 결과가 올 때까지 기다렸다가 다음 줄을 실행해요)
+async function convertToWon() {
+  // 1) 해외 금액 확인
+  const raw = foreignAmountInput.value.trim();
+  if (raw === '') {
+    alert('해외 금액을 입력해주세요');
+    foreignAmountInput.focus();
+    return;
+  }
+  const foreignAmount = Number(raw);
+  if (!(foreignAmount > 0)) {
+    alert('0보다 큰 해외 금액을 입력해주세요');
+    foreignAmountInput.focus();
+    return;
+  }
+
+  // 2) 환율 가져오는 동안 버튼 잠그고 안내 문구 보여주기
+  const currency = currencySelect.value; // 'USD', 'JPY', 'EUR' 중 하나
+  convertBtn.disabled = true;
+  setRateMessage('⏳ 환율을 가져오는 중...', false);
+
+  try {
+    // 3) 선택한 통화 1단위가 몇 원인지 물어보기 (예: base=USD -> rates.KRW)
+    const response = await fetch(
+      'https://api.frankfurter.dev/v1/latest?base=' + currency + '&symbols=KRW'
+    );
+    if (!response.ok) {
+      throw new Error('응답 오류: ' + response.status); // 서버가 오류로 답한 경우
+    }
+
+    const data = await response.json();
+    const rate = data.rates ? data.rates.KRW : undefined; // 1 USD = ? 원
+    if (!(rate > 0)) {
+      throw new Error('환율 정보가 없어요');
+    }
+
+    // 4) 원화로 계산(반올림)해서 금액칸에 넣고, 적용한 환율 보여주기
+    amountInput.value = Math.round(foreignAmount * rate);
+    setRateMessage(
+      '1 ' + currency + ' = ' + rate.toLocaleString('ko-KR', { maximumFractionDigits: 4 }) +
+      '원 (' + data.date + ' 기준)',
+      false
+    );
+  } catch (error) {
+    // 인터넷이 끊겼거나(fetch 실패), 서버 응답이 이상할 때
+    setRateMessage('⚠️ 환율을 가져오지 못했어요. 금액을 직접 입력해주세요', true);
+  } finally {
+    convertBtn.disabled = false; // 성공하든 실패하든 버튼을 다시 누를 수 있게 해요
+  }
+}
+
 // ===============================
 // 7. 시작할 때 실행
 // ===============================
@@ -752,6 +924,24 @@ typeRadios.forEach(function (radio) {
 categorySelect.addEventListener('change', toggleCustomInput);
 form.addEventListener('submit', addItem);
 cancelEditBtn.addEventListener('click', cancelEdit);
+deleteMonthBtn.addEventListener('click', deleteMonthItems);
+resetAllBtn.addEventListener('click', resetAllItems);
+
+convertBtn.addEventListener('click', convertToWon);
+
+// 해외 금액 칸에서 Enter를 누르면, 내역이 저장되지 않고 환율 적용이 실행되게 해요
+foreignAmountInput.addEventListener('keydown', function (event) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    convertToWon();
+  }
+});
+
+// 내역을 추가/수정하려고 제출하면, 해외 금액 칸과 환율 안내도 비워요
+form.addEventListener('submit', function () {
+  foreignAmountInput.value = '';
+  setRateMessage('', false);
+});
 monthPicker.addEventListener('change', render);
 moreBtn.addEventListener('click', function () {
   visibleCount += PAGE_SIZE; // 누를 때마다 10개씩 더 보여주기

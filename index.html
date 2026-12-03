@@ -115,6 +115,22 @@
               <input type="text" id="custom-category-input" class="hidden" style="margin-top: 8px;" maxlength="12" placeholder="카테고리를 직접 입력 (예: 교재비)">
             </div>
 
+            <!-- 해외 결제 금액을 원화로 바꾸기 (선택) -->
+            <div class="form-row">
+              <label for="foreign-amount-input">해외 결제 금액 (선택)</label>
+              <div style="display: flex; gap: 8px;">
+                <select id="currency-select" style="width: 90px; flex: none;">
+                  <option value="USD">USD</option>
+                  <option value="JPY">JPY</option>
+                  <option value="EUR">EUR</option>
+                </select>
+                <input type="number" id="foreign-amount-input" min="0" step="any" placeholder="예: 12.99" style="flex: 1; min-width: 0;">
+              </div>
+              <button type="button" id="convert-btn" class="more-btn">환율 적용</button>
+              <!-- 환율 안내 / 오류 문구가 나오는 곳 -->
+              <p id="rate-message" class="monthly-note hidden" style="margin: 6px 0 0;"></p>
+            </div>
+
             <div class="form-row">
               <label for="amount-input">금액 (원)</label>
               <input type="number" id="amount-input" min="1" max="2000000000" step="1" placeholder="예: 4500" required>
@@ -154,6 +170,11 @@
             <div class="list-actions">
               <button type="button" id="more-btn" class="more-btn hidden">더 보기</button>
               <button type="button" id="collapse-btn" class="more-btn hidden">처음 10개만 보기</button>
+            </div>
+            <!-- 한꺼번에 지우기 (누르면 한 번 더 물어봐요) -->
+            <div class="list-actions">
+              <button type="button" id="delete-month-btn" class="more-btn" style="color: #c0280e;">선택한 달 내역 삭제</button>
+              <button type="button" id="reset-all-btn" class="more-btn" style="color: #c0280e;">전체 초기화</button>
             </div>
           </div>
         </section>
